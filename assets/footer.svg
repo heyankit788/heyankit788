@@ -1,0 +1,16 @@
+<svg width="1200" height="84" viewBox="0 0 1200 84" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="footerLine" x1="0" y1="0" x2="1200" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#27272A" stop-opacity="0"/>
+      <stop offset="30%" stop-color="#38BDF8" stop-opacity="0.65"/>
+      <stop offset="70%" stop-color="#10B981" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#27272A" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="1198" height="82" rx="16" fill="#0B0C10" stroke="#27272A" stroke-width="1.5"/>
+  <rect x="120" y="1" width="960" height="1.5" fill="url(#footerLine)"/>
+  <circle cx="40" cy="42" r="4" fill="#10B981"/>
+  <text x="58" y="47" fill="#FAFAFA" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="15" font-weight="600">Ankit</text>
+  <text x="110" y="47" fill="#71717A" font-family="'Cascadia Code', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13">@heyankit788 · Full-Stack Web Developer</text>
+  <text x="1164" y="47" text-anchor="end" fill="#71717A" font-family="'Cascadia Code', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5">Clean code, fast interfaces, minimal noise.</text>
+</svg>
