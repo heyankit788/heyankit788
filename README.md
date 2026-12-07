@@ -41,7 +41,7 @@ Hi, I'm **Ankit** (`@heyankit788`) — a full-stack web developer building moder
 
 | Repository | Focus | Notes |
 | :--- | :--- | :--- |
-| [**`heyankit788/heyankit788`**](https://github.com/heyankit788/heyankit788) | Profile & Automation | Custom dark-minimalist SVG cards synced daily via GitHub Actions |
+| [**`heyankit788/heyankit788`**](https://github.com/heyankit788/heyankit788) | Profile & Tooling | Custom dark-minimalist SVG Bento cards & telemetry generator |
 | [**`heyankit788/skills`**](https://github.com/heyankit788/skills) | Engineering Workflows | Forked collection of practical engineering & agent skills |
 | [**`heyankit788/linux`**](https://github.com/heyankit788/linux) | Systems Reference | Linux kernel source tree fork for exploration & learning |
 
