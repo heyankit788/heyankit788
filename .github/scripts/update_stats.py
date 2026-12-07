@@ -1,115 +1,170 @@
-"""Generate a dark-minimalist GitHub telemetry SVG card from live GitHub API data."""
+"""Generate a GitHub-Dark Contribution Graph SVG from real GitHub contribution calendar data."""
 
 from __future__ import annotations
 
 import datetime as dt
-import json
 import os
+import re
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 USERNAME = os.environ.get("GITHUB_USERNAME", "heyankit788")
-TOKEN = os.environ.get("GITHUB_TOKEN", "")
-OUTPUT_PATH = Path(__file__).resolve().parents[2] / "assets" / "github-stats.svg"
+DISPLAY_NAME = os.environ.get("DISPLAY_NAME", "Ankit")
+OUTPUT_PATH = Path(__file__).resolve().parents[2] / "assets" / "contribution-graph.svg"
 
 
-def fetch_json(url: str) -> dict | list:
-    headers = {
-        "Accept": "application/vnd.github+json",
-        "User-Agent": f"{USERNAME}-profile-stats",
-    }
-    if TOKEN:
-        headers["Authorization"] = f"Bearer {TOKEN}"
-    req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+def fetch_daily_contributions(username: str, days: int = 31) -> list[tuple[dt.date, int]]:
+    today = dt.datetime.now(dt.timezone.utc).date()
+    start_day = today - dt.timedelta(days=days - 1)
+    counts_by_date: dict[str, int] = {}
 
-
-def format_member_since(iso_str: str) -> str:
     try:
-        parsed = dt.datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
-        return parsed.strftime("%b %Y")
-    except Exception:
-        return "2026"
+        req = urllib.request.Request(
+            f"https://github.com/users/{username}/contributions",
+            headers={"User-Agent": f"{username}-profile-graph"},
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            html = resp.read().decode("utf-8")
+
+        id_to_date: dict[str, str] = {}
+        for tag in re.findall(r"<td[^>]*ContributionCalendar-day[^>]*>", html):
+            dm = re.search(r'data-date="(\d{4}-\d{2}-\d{2})"', tag)
+            im = re.search(r'id="(contribution-day-component-\d+-\d+)"', tag)
+            if dm and im:
+                id_to_date[im.group(1)] = dm.group(1)
+
+        for tid, text in re.findall(
+            r'for="(contribution-day-component-\d+-\d+)"[^>]*>([^<]+)<', html
+        ):
+            date_str = id_to_date.get(tid)
+            if date_str:
+                m = re.match(r"(\d+)\s+contribution", text.strip())
+                counts_by_date[date_str] = int(m.group(1)) if m else 0
+    except (urllib.error.URLError, TimeoutError, ValueError):
+        pass
+
+    series: list[tuple[dt.date, int]] = []
+    for i in range(days):
+        day = start_day + dt.timedelta(days=i)
+        series.append((day, counts_by_date.get(day.isoformat(), 0)))
+    return series
 
 
-def render_svg(
-    public_repos: int,
-    total_stars: int,
-    followers: int,
-    member_since: str,
-    updated_label: str,
-) -> str:
-    return f"""<svg width="1200" height="224" viewBox="0 0 1200 224" fill="none" xmlns="http://www.w3.org/2000/svg">
+def build_smooth_path(points: list[tuple[float, float]]) -> str:
+    if not points:
+        return ""
+    if len(points) == 1:
+        return f"M {points[0][0]:.2f} {points[0][1]:.2f}"
+    parts = [f"M {points[0][0]:.2f} {points[0][1]:.2f}"]
+    for i in range(len(points) - 1):
+        x0, y0 = points[i]
+        x1, y1 = points[i + 1]
+        cx = (x0 + x1) / 2.0
+        parts.append(f"C {cx:.2f} {y0:.2f}, {cx:.2f} {y1:.2f}, {x1:.2f} {y1:.2f}")
+    return " ".join(parts)
+
+
+def render_graph_svg(series: list[tuple[dt.date, int]]) -> str:
+    width = 960
+    height = 350
+    pad_left = 74
+    pad_right = 38
+    pad_top = 64
+    pad_bottom = 66
+    plot_w = width - pad_left - pad_right
+    plot_h = height - pad_top - pad_bottom
+
+    max_val = max((c for _, c in series), default=0)
+    # Clean nice ceiling (multiples of 5, at least 10)
+    y_max = max(10, ((max_val + 4) // 5) * 5)
+    y_ticks = 5
+
+    grid_lines = []
+    y_labels = []
+    for t in range(y_ticks + 1):
+        val = int(round(y_max * t / y_ticks))
+        y = pad_top + plot_h - (plot_h * t / y_ticks)
+        grid_lines.append(
+            f'<line x1="{pad_left}" y1="{y:.2f}" x2="{pad_left + plot_w}" y2="{y:.2f}" '
+            f'stroke="#21262D" stroke-width="1" />'
+        )
+        y_labels.append(
+            f'<text x="{pad_left - 12}" y="{y + 4:.2f}" text-anchor="end" fill="#8B949E" '
+            f'font-family="\'Segoe UI\', Ubuntu, sans-serif" font-size="11">{val}</text>'
+        )
+
+    n = len(series)
+    points: list[tuple[float, float]] = []
+    x_labels = []
+    v_lines = []
+    for idx, (day, count) in enumerate(series):
+        x = pad_left + (plot_w * idx / max(1, n - 1))
+        y = pad_top + plot_h - (plot_h * count / y_max)
+        points.append((x, y))
+        v_lines.append(
+            f'<line x1="{x:.2f}" y1="{pad_top}" x2="{x:.2f}" y2="{pad_top + plot_h}" '
+            f'stroke="#161B22" stroke-width="1" />'
+        )
+        if idx % 2 == 0 or idx == n - 1:
+            x_labels.append(
+                f'<text x="{x:.2f}" y="{pad_top + plot_h + 22}" text-anchor="middle" fill="#8B949E" '
+                f'font-family="\'Segoe UI\', Ubuntu, sans-serif" font-size="10.5">{day.day}</text>'
+            )
+
+    line_d = build_smooth_path(points)
+    area_d = (
+        f"{line_d} L {points[-1][0]:.2f} {pad_top + plot_h:.2f} "
+        f"L {points[0][0]:.2f} {pad_top + plot_h:.2f} Z"
+    )
+    dots = "\n    ".join(
+        f'<circle cx="{x:.2f}" cy="{y:.2f}" r="4.2" fill="#58A6FF" stroke="#0D1117" stroke-width="1.6"/>'
+        for x, y in points
+    )
+
+    return f"""<svg width="{width}" height="{height}" viewBox="0 0 {width} {height}" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <linearGradient id="statsBg" x1="0" y1="0" x2="1200" y2="224" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0B0C10"/>
-      <stop offset="100%" stop-color="#111319"/>
+    <linearGradient id="areaFill" x1="0" y1="{pad_top}" x2="0" y2="{pad_top + plot_h}" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#58A6FF" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#58A6FF" stop-opacity="0.02"/>
     </linearGradient>
-    <linearGradient id="statsAccent" x1="0" y1="0" x2="1200" y2="0" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0"/>
-      <stop offset="50%" stop-color="#38BDF8" stop-opacity="0.45"/>
-      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
-    </linearGradient>
+    <filter id="lineGlow" x="-10%" y="-20%" width="120%" height="140%">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
   </defs>
 
-  <rect x="1" y="1" width="1198" height="222" rx="16" fill="url(#statsBg)" stroke="#27272A" stroke-width="1.5"/>
-  <rect x="140" y="1" width="920" height="1.5" fill="url(#statsAccent)"/>
+  <rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="6" fill="#0D1117" stroke="#30363D" stroke-width="1"/>
+  <text x="{width / 2:.1f}" y="34" text-anchor="middle" fill="#58A6FF" font-family="'Segoe UI', Ubuntu, sans-serif" font-size="16" font-weight="600">{DISPLAY_NAME}'s Contribution Graph</text>
 
-  <!-- Header -->
-  <text x="34" y="38" fill="#A78BFA" font-family="'Cascadia Code', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" letter-spacing="1.4">03 / GITHUB TELEMETRY</text>
-  <text x="34" y="66" fill="#FAFAFA" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="22" font-weight="700">Live Account Snapshot</text>
+  <!-- Grid -->
+  {chr(10).join("  " + g for g in v_lines)}
+  {chr(10).join("  " + g for g in grid_lines)}
+  {chr(10).join("  " + l for l in y_labels)}
+  {chr(10).join("  " + l for l in x_labels)}
 
-  <rect x="938" y="28" width="228" height="28" rx="14" fill="#14161E" stroke="#27272A" stroke-width="1"/>
-  <circle cx="956" cy="42" r="3.5" fill="#10B981"/>
-  <text x="968" y="46" fill="#A1A1AA" font-family="'Cascadia Code', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11">Synced · {updated_label}</text>
+  <!-- Axis Labels -->
+  <text x="22" y="{pad_top + plot_h / 2:.1f}" text-anchor="middle" transform="rotate(-90 22 {pad_top + plot_h / 2:.1f})" fill="#8B949E" font-family="'Segoe UI', Ubuntu, sans-serif" font-size="12" font-weight="600">Contributions</text>
+  <text x="{pad_left + plot_w / 2:.1f}" y="{height - 16}" text-anchor="middle" fill="#8B949E" font-family="'Segoe UI', Ubuntu, sans-serif" font-size="12" font-weight="600">Days</text>
 
-  <!-- Metric Cards -->
-  <!-- Card 1: Public Repos -->
-  <rect x="34" y="88" width="268" height="104" rx="12" fill="#14161E" stroke="#232630" stroke-width="1"/>
-  <text x="56" y="116" fill="#71717A" font-family="'Cascadia Code', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" letter-spacing="0.8">PUBLIC REPOS</text>
-  <text x="56" y="158" fill="#FAFAFA" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="34" font-weight="700">{public_repos}</text>
-  <text x="56" y="178" fill="#38BDF8" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12">Owned &amp; Forked</text>
+  <!-- Area & Line -->
+  <path d="{area_d}" fill="url(#areaFill)"/>
+  <path d="{line_d}" fill="none" stroke="#58A6FF" stroke-width="2.6" stroke-linecap="round" filter="url(#lineGlow)"/>
 
-  <!-- Card 2: Total Stars -->
-  <rect x="322" y="88" width="268" height="104" rx="12" fill="#14161E" stroke="#232630" stroke-width="1"/>
-  <text x="344" y="116" fill="#71717A" font-family="'Cascadia Code', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" letter-spacing="0.8">STARS EARNED</text>
-  <text x="344" y="158" fill="#FAFAFA" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="34" font-weight="700">{total_stars}</text>
-  <text x="344" y="178" fill="#F59E0B" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12">Across Public Repos</text>
-
-  <!-- Card 3: Followers -->
-  <rect x="610" y="88" width="268" height="104" rx="12" fill="#14161E" stroke="#232630" stroke-width="1"/>
-  <text x="632" y="116" fill="#71717A" font-family="'Cascadia Code', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" letter-spacing="0.8">FOLLOWERS</text>
-  <text x="632" y="158" fill="#FAFAFA" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="34" font-weight="700">{followers}</text>
-  <text x="632" y="178" fill="#10B981" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12">GitHub Network</text>
-
-  <!-- Card 4: Member Since -->
-  <rect x="898" y="88" width="268" height="104" rx="12" fill="#14161E" stroke="#232630" stroke-width="1"/>
-  <text x="920" y="116" fill="#71717A" font-family="'Cascadia Code', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" letter-spacing="0.8">MEMBER SINCE</text>
-  <text x="920" y="158" fill="#FAFAFA" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="32" font-weight="700">{member_since}</text>
-  <text x="920" y="178" fill="#A78BFA" font-family="'Cascadia Code', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12">@{USERNAME}</text>
+  <!-- Points -->
+  <g>
+    {dots}
+  </g>
 </svg>
 """
 
 
 def main() -> None:
-    try:
-        user = fetch_json(f"https://api.github.com/users/{USERNAME}")
-        repos = fetch_json(f"https://api.github.com/users/{USERNAME}/repos?per_page=100&type=owner")
-        public_repos = int(user.get("public_repos", 4))
-        followers = int(user.get("followers", 1))
-        total_stars = sum(int(r.get("stargazers_count", 0)) for r in repos if isinstance(r, dict))
-        member_since = format_member_since(str(user.get("created_at", "2026-04-25T00:08:02Z")))
-    except (urllib.error.URLError, TimeoutError, ValueError, KeyError):
-        public_repos = 4
-        total_stars = 0
-        followers = 1
-        member_since = "Apr 2026"
-
-    now_utc = dt.datetime.now(dt.timezone.utc)
-    updated_label = now_utc.strftime("%d %b %Y")
-    svg = render_svg(public_repos, total_stars, followers, member_since, updated_label)
+    series = fetch_daily_contributions(USERNAME, days=31)
+    svg = render_graph_svg(series)
     OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT_PATH.write_text(svg, encoding="utf-8")
 
